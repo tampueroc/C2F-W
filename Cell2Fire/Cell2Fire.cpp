@@ -343,6 +343,26 @@ Cell2Fire::Cell2Fire(arguments _args) : CSVForest(_args.InFolder + "fuels", " ")
             this->harvestCells.insert(i + 1);
     }
 
+    /********************************************************************
+     * Phase 2: SOA Data Population
+     ********************************************************************/
+    this->ResizeGrid(this->rows, this->cols);
+    this->PrecomputeGrid();
+
+    // Populate vectors from df (which is global) and existing vectors
+    // Note: fTypeCells and statusCells were already updated for NonBurnable/Harvested above
+    #pragma omp parallel for
+    for (int k = 0; k < this->nCells; k++)
+    {
+        this->Status[k] = this->statusCells[k];
+        this->FuelType[k] = this->fTypeCells[k];
+        // df is global inputs*
+        this->Elevation[k] = df[k].elev;
+        this->Slope[k] = df[k].ps;
+        this->Aspect[k] = df[k].saz;
+        this->FireStartTimestamp[k] = -1;
+    }
+
     // POTENCIALMENTE AQUI ESTA MALO
     /* Weather DataFrame */
     // this->WeatherData = this->CSVWeather.getData();
@@ -564,6 +584,95 @@ Cell2Fire::Cell2Fire(arguments _args) : CSVForest(_args.InFolder + "fuels", " ")
  * - The newly created cell is added to the `Cells_Obj` unordered map.
  *
  */
+
+/******************************************************************************
+                                                                        SOA Refactor Methods (Phase 1)
+*******************************************************************************/
+
+void
+Cell2Fire::ResizeGrid(int rows, int cols)
+{
+    this->rows = rows;
+    this->cols = cols;
+    this->nCells = (long int)rows * cols;
+
+    // Resize Core Vectors
+    Status.assign(nCells, 0);
+    FuelType.assign(nCells, 0);
+    Elevation.assign(nCells, 0.0f);
+    Slope.assign(nCells, 0.0f);
+    Aspect.assign(nCells, 0.0f);
+    FireStartTimestamp.assign(nCells, -1);
+
+    // Resize Neighbor Vectors (8 neighbors per cell)
+    long int neighborSize = nCells * 8;
+    AdjacencyMap.assign(neighborSize, -1);
+    NeighborDistance.assign(neighborSize, 0.0f);
+    NeighborAngle.assign(neighborSize, 0.0f);
+    FireProgress.assign(neighborSize, 0.0f);
+    CurrentROS.assign(neighborSize, 0.0f);
+}
+
+void
+Cell2Fire::PrecomputeGrid()
+{
+    // Neighbors order: N, NE, E, SE, S, SW, W, NW
+    // dRow, dCol (assuming row 0 is top, col 0 is left)
+    int dr[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+    int dc[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+
+    // Angles based on Cells.cpp logic (East=0, South=90, West=180, North=270)
+    // N (-1, 0): 270
+    // NE (-1, 1): 315
+    // E (0, 1): 0
+    // SE (1, 1): 45
+    // S (1, 0): 90
+    // SW (1, -1): 135
+    // W (0, -1): 180
+    // NW (-1, -1): 225
+    float angles[8] = { 270.0f, 315.0f, 0.0f, 45.0f, 90.0f, 135.0f, 180.0f, 225.0f };
+
+    float cellSideF = (float)this->cellSide;
+    float diagonalDist = std::sqrt(2.0f) * cellSideF;
+
+    // Parallelize if possible
+    #pragma omp parallel for
+    for (long int i = 0; i < nCells; i++)
+    {
+        int r = i / cols;
+        int c = i % cols;
+
+        for (int k = 0; k < 8; k++)
+        {
+            int nr = r + dr[k];
+            int nc = c + dc[k];
+            long int idx = i * 8 + k;
+
+            // Check bounds
+            if (nr >= 0 && nr < rows && nc >= 0 && nc < cols)
+            {
+                long int nIdx = (long int)nr * cols + nc;
+                AdjacencyMap[idx] = (int)nIdx;
+                NeighborAngle[idx] = angles[k];
+
+                if (dr[k] != 0 && dc[k] != 0)
+                {
+                    NeighborDistance[idx] = diagonalDist;
+                }
+                else
+                {
+                    NeighborDistance[idx] = cellSideF;
+                }
+            }
+            else
+            {
+                AdjacencyMap[idx] = -1;
+                NeighborDistance[idx] = 0.0f;
+                NeighborAngle[idx] = 0.0f;
+            }
+        }
+    }
+}
 
 void
 Cell2Fire::InitCell(int id)

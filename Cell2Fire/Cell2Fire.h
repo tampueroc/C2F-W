@@ -128,6 +128,26 @@ class Cell2Fire
     // Cells Dictionary
     std::unordered_map<int, Cells> Cells_Obj;
 
+    // SOA Data Structures (Phase 1)
+    // Core State
+    std::vector<int> Status;
+    std::vector<int> FuelType;
+    std::vector<float> Elevation;
+    std::vector<float> Slope;
+    std::vector<float> Aspect;
+    std::vector<int> FireStartTimestamp;
+
+    // Neighbor Data (Size N * 8)
+    std::vector<int> AdjacencyMap;
+    std::vector<float> NeighborDistance;
+    std::vector<float> NeighborAngle;
+    std::vector<float> FireProgress;
+    std::vector<float> CurrentROS;
+
+    // Methods
+    void ResizeGrid(int rows, int cols);
+    void PrecomputeGrid();
+
     // Constructor
     Cell2Fire(arguments args);
 
